@@ -1,0 +1,4 @@
+.sisyphus
+.sealed
+data.db
+tpm-encrypt-go
