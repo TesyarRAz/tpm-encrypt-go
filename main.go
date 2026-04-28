@@ -9,21 +9,17 @@ import (
 func main() {
 	cfg := &BootConfig{
 		DBPath:    "./data.db",
-		TPMDevice: "/dev/tpmrm0",
+		TPMDevice: os.Getenv("TPM_DEVICE"),
 	}
 
-	var tpmProvider TPMProvider
-	var err error
+	if cfg.TPMDevice == "" {
+		cfg.TPMDevice = "/dev/tpmrm0"
+	}
 
-	if os.Getenv("MOCK_TPM") == "1" {
-		tpmProvider = &mockTPM{}
-		fmt.Println("Using MOCK TPM")
-	} else {
-		tpmProvider, err = NewTPM(TPM20, cfg.TPMDevice)
-		if err != nil {
-			log.Printf("TPM error: %v", err)
-			return
-		}
+	tpmProvider, err := NewTPM(TPM20, cfg.TPMDevice)
+	if err != nil {
+		log.Printf("TPM error: %v", err)
+		return
 	}
 
 	database := NewSQLCipher()

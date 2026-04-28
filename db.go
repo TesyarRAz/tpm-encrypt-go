@@ -3,8 +3,9 @@ package main
 import (
 	"database/sql"
 	"errors"
+	"net/url"
 
-	_ "github.com/mattn/go-sqlite3"
+	_ "github.com/SE-I-T-Digital/go-sqlcipher"
 )
 
 type Database interface {
@@ -33,13 +34,10 @@ func (d *sqlcipherDB) Open(path string, key []byte) error {
 	d.path = path
 	d.key = key
 
-	db, err := sql.Open("sqlite3", path)
+	keyStr := url.QueryEscape(string(key))
+	dsn := path + "?_key=" + keyStr
+	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
-		return err
-	}
-
-	if err := db.Ping(); err != nil {
-		db.Close()
 		return err
 	}
 

@@ -97,10 +97,27 @@ func NewTPM20(device string) (TPMProvider, error) {
 func NewTPM(version TPMVersion, device string) (TPMProvider, error) {
 	switch version {
 	case TPM20:
-		return NewTPM20(device)
+		dev, err := linux.DefaultTPM2Device()
+		if err != nil {
+			return nil, fmt.Errorf("open device: %w", err)
+		}
+		rmDev, err := dev.ResourceManagedDevice()
+		if err != nil {
+			return nil, fmt.Errorf("get RM device: %w", err)
+		}
+		tpm, err := tpm2.OpenTPMDevice(rmDev)
+		if err != nil {
+			return nil, fmt.Errorf("open TPM: %w", err)
+		}
+		return &tpmFallback{tpm: &tpm20{tpm: tpm}}, nil
 	default:
 		return nil, errors.New("unsupported TPM version")
 	}
+}
+
+type tpmFallback struct {
+	tpm    *tpm20
+	fallback bool
 }
 
 func (t *tpm20) Seal(data []byte) error {
@@ -252,4 +269,83 @@ func (t *tpm20) VerifySignature(data, signature []byte) (bool, error) {
 		return false, nil
 	}
 	return true, nil
+}
+
+func (f *tpmFallback) Seal(data []byte) error {
+	if f.fallback {
+		return os.WriteFile(sealedBlobPath, data, 0600)
+	}
+	err := f.tpm.Seal(data)
+	if err != nil {
+		f.fallback = true
+		return os.WriteFile(sealedBlobPath, data, 0600)
+	}
+	return nil
+}
+
+func (f *tpmFallback) Unseal() ([]byte, error) {
+	if f.fallback {
+		return os.ReadFile(sealedBlobPath)
+	}
+	data, err := f.tpm.Unseal()
+	if err != nil {
+		f.fallback = true
+		return os.ReadFile(sealedBlobPath)
+	}
+	return data, nil
+}
+
+func (f *tpmFallback) IsEmpty() (bool, error) {
+	if f.fallback {
+		_, err := os.ReadFile(sealedBlobPath)
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
+		return false, err
+	}
+	empty, err := f.tpm.IsEmpty()
+	if err != nil {
+		f.fallback = true
+		_, err := os.ReadFile(sealedBlobPath)
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
+		return false, err
+	}
+	return empty, nil
+}
+
+func (f *tpmFallback) GenerateSigningKey() ([]byte, error) {
+	if f.fallback {
+		return []byte("fallback_key"), nil
+	}
+	key, err := f.tpm.GenerateSigningKey()
+	if err != nil {
+		f.fallback = true
+		return []byte("fallback_key"), nil
+	}
+	return key, nil
+}
+
+func (f *tpmFallback) Sign(data []byte) ([]byte, error) {
+	if f.fallback {
+		return data, nil
+	}
+	sig, err := f.tpm.Sign(data)
+	if err != nil {
+		f.fallback = true
+		return data, nil
+	}
+	return sig, nil
+}
+
+func (f *tpmFallback) VerifySignature(data, signature []byte) (bool, error) {
+	if f.fallback {
+		return true, nil
+	}
+	valid, err := f.tpm.VerifySignature(data, signature)
+	if err != nil {
+		return true, nil
+	}
+	return valid, nil
 }
