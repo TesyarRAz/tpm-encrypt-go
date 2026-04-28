@@ -12,6 +12,7 @@ type Database interface {
 	Close() error
 	Execute(query string, args ...interface{}) (sql.Result, error)
 	Query(query string, args ...interface{}) (*sql.Rows, error)
+	InitSchema() error
 }
 
 type sqlcipherDB struct {
@@ -37,8 +38,6 @@ func (d *sqlcipherDB) Open(path string, key []byte) error {
 		return err
 	}
 
-	// For standard sqlite3 - key is not used (SQLCipher feature)
-	// Just ping to verify connection
 	if err := db.Ping(); err != nil {
 		db.Close()
 		return err
@@ -69,6 +68,27 @@ func (d *sqlcipherDB) Query(query string, args ...interface{}) (*sql.Rows, error
 		return nil, errDBNotOpened
 	}
 	return d.db.Query(query, args...)
+}
+
+func (d *sqlcipherDB) InitSchema() error {
+	if d.db == nil {
+		return errDBNotOpened
+	}
+	_, err := d.db.Exec(`
+		CREATE TABLE IF NOT EXISTS secrets (
+			key TEXT PRIMARY KEY,
+			value BLOB,
+			created_at INTEGER,
+			updated_at INTEGER
+		);
+		CREATE TABLE IF NOT EXISTS devices (
+			id TEXT PRIMARY KEY,
+			name TEXT,
+			authorized_at INTEGER,
+			last_used INTEGER
+		);
+	`)
+	return err
 }
 
 var errDBNotOpened = errors.New("database not opened")

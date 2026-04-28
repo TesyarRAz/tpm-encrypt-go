@@ -59,12 +59,33 @@ func (b *Boot) firstBoot() (*BootResult, error) {
 		return nil, err
 	}
 
-	// Create DB with secret on first boot
+	pubKey, err := b.tpmProvider.GenerateSigningKey()
+	if err != nil {
+		return nil, err
+	}
+
+	sig, err := b.tpmProvider.Sign(sealed)
+	if err != nil {
+		return nil, err
+	}
+
+	sigData := &SignatureData{
+		PublicKey:  pubKey,
+		Signature: sig,
+		SignedData: sealed,
+	}
+	if err := SaveSignature(sigData); err != nil {
+		return nil, err
+	}
+
 	if err := b.db.Open(b.config.DBPath, secret); err != nil {
 		return nil, err
 	}
 
-	// Clear secret from memory after use
+	if err := b.db.InitSchema(); err != nil {
+		return nil, err
+	}
+
 	for i := range secret {
 		secret[i] = 0
 	}
@@ -77,6 +98,20 @@ func (b *Boot) firstBoot() (*BootResult, error) {
 }
 
 func (b *Boot) subsequentBoot() (*BootResult, error) {
+	sigData, err := LoadSignature()
+	if err != nil {
+		return nil, err
+	}
+
+	if err := CheckExpiration(sigData); err != nil {
+		return nil, err
+	}
+
+	valid, err := b.tpmProvider.VerifySignature(sigData.SignedData, sigData.Signature)
+	if err != nil || !valid {
+		return nil, errors.New("signature verification failed")
+	}
+
 	data, err := b.tpmProvider.Unseal()
 	if err != nil {
 		return nil, err
@@ -90,6 +125,10 @@ func (b *Boot) subsequentBoot() (*BootResult, error) {
 	secret := data[32:64]
 
 	if err := b.db.Open(b.config.DBPath, secret); err != nil {
+		return nil, err
+	}
+
+	if err := b.db.InitSchema(); err != nil {
 		return nil, err
 	}
 
