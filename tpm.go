@@ -22,6 +22,45 @@ type TPMProvider interface {
 	Seal(data []byte) error
 	Unseal() ([]byte, error)
 	IsEmpty() (bool, error)
+	GenerateSigningKey() ([]byte, error)
+	Sign(data []byte) ([]byte, error)
+	VerifySignature(data, signature []byte) (bool, error)
+}
+
+type mockTPM struct {
+	sealed []byte
+}
+
+func (m *mockTPM) Seal(data []byte) error {
+	m.sealed = data
+	return os.WriteFile(".sealed", data, 0600)
+}
+
+func (m *mockTPM) Unseal() ([]byte, error) {
+	if m.sealed != nil {
+		return m.sealed, nil
+	}
+	return os.ReadFile(".sealed")
+}
+
+func (m *mockTPM) IsEmpty() (bool, error) {
+	_, err := os.ReadFile(".sealed")
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	return false, err
+}
+
+func (m *mockTPM) GenerateSigningKey() ([]byte, error) {
+	return []byte("mock_key"), nil
+}
+
+func (m *mockTPM) Sign(data []byte) ([]byte, error) {
+	return data, nil
+}
+
+func (m *mockTPM) VerifySignature(data, signature []byte) (bool, error) {
+	return true, nil
 }
 
 type tpm20 struct {
@@ -30,6 +69,7 @@ type tpm20 struct {
 
 const srkHandle = 0x81000001
 const sealedBlobPath = ".sealed"
+const signingPublicPath = ".signing_public"
 
 func NewTPM15(device string) (TPMProvider, error) {
 	return nil, errors.New("TPM 1.5 not supported, use TPM20")
@@ -135,4 +175,81 @@ func (t *tpm20) IsEmpty() (bool, error) {
 		return true, nil
 	}
 	return false, err
+}
+
+func (t *tpm20) GenerateSigningKey() ([]byte, error) {
+	template := &tpm2.Public{
+		Type:    tpm2.ObjectTypeECC,
+		NameAlg: tpm2.HashAlgorithmSHA256,
+		Params: &tpm2.PublicParamsU{
+			ECCDetail: &tpm2.ECCParams{
+				CurveID: 0x0003,
+				Scheme:  tpm2.ECCScheme{Scheme: tpm2.ECCSchemeECDSA},
+			},
+		},
+	}
+	_, pub, _, _, _, err := t.tpm.CreatePrimary(t.tpm.OwnerHandleContext(), nil, template, nil, nil, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create primary: %w", err)
+	}
+	pubBytes, err := mu.MarshalToBytes(pub)
+	if err != nil {
+		return nil, fmt.Errorf("marshal pub: %w", err)
+	}
+	if err := os.WriteFile(signingPublicPath, pubBytes, 0600); err != nil {
+		return nil, fmt.Errorf("write public: %w", err)
+	}
+	return pubBytes, nil
+}
+
+func (t *tpm20) Sign(data []byte) ([]byte, error) {
+	pubBytes, err := os.ReadFile(signingPublicPath)
+	if err != nil {
+		return nil, fmt.Errorf("read public: %w", err)
+	}
+	var pub *tpm2.Public
+	_, err = mu.UnmarshalFromBytes(pubBytes, &pub)
+	if err != nil {
+		return nil, fmt.Errorf("unmarshal pub: %w", err)
+	}
+	key, err := t.tpm.Load(t.tpm.OwnerHandleContext(), tpm2.Private{}, pub, nil)
+	if err != nil {
+		return nil, fmt.Errorf("load key: %w", err)
+	}
+	defer t.tpm.FlushContext(key)
+	signature, err := t.tpm.Sign(key, data, nil, nil, nil, nil)
+	if err != nil {
+		return nil, fmt.Errorf("sign: %w", err)
+	}
+	sigBytes, err := mu.MarshalToBytes(signature)
+	if err != nil {
+		return nil, fmt.Errorf("marshal sig: %w", err)
+	}
+	return sigBytes, nil
+}
+
+func (t *tpm20) VerifySignature(data, signature []byte) (bool, error) {
+	pubBytes, err := os.ReadFile(signingPublicPath)
+	if err != nil {
+		return false, fmt.Errorf("read public: %w", err)
+	}
+	var pub *tpm2.Public
+	_, err = mu.UnmarshalFromBytes(pubBytes, &pub)
+	if err != nil {
+		return false, fmt.Errorf("unmarshal pub: %w", err)
+	}
+	var sig tpm2.Signature
+	_, err = mu.UnmarshalFromBytes(signature, &sig)
+	if err != nil {
+		return false, fmt.Errorf("unmarshal sig: %w", err)
+	}
+	key, err := t.tpm.LoadExternal(nil, pub, tpm2.HandleOwner)
+	if err != nil {
+		return false, fmt.Errorf("load external: %w", err)
+	}
+	_, err = t.tpm.VerifySignature(key, data, &sig, nil)
+	if err != nil {
+		return false, nil
+	}
+	return true, nil
 }

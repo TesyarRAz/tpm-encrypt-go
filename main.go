@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"os"
 )
 
 func main() {
@@ -11,10 +12,18 @@ func main() {
 		TPMDevice: "/dev/tpmrm0",
 	}
 
-	tpmProvider, err := NewTPM(TPM20, cfg.TPMDevice)
-	if err != nil {
-		log.Printf("TPM error: %v", err)
-		return
+	var tpmProvider TPMProvider
+	var err error
+
+	if os.Getenv("MOCK_TPM") == "1" {
+		tpmProvider = &mockTPM{}
+		fmt.Println("Using MOCK TPM")
+	} else {
+		tpmProvider, err = NewTPM(TPM20, cfg.TPMDevice)
+		if err != nil {
+			log.Printf("TPM error: %v", err)
+			return
+		}
 	}
 
 	database := NewSQLCipher()
