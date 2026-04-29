@@ -35,5 +35,22 @@ func main() {
 		fmt.Println("First boot - ID:", result.ID)
 	} else {
 		fmt.Println("Subsequent boot - ID:", result.ID)
+
+		result, err := database.Query("SELECT * FROM devices")
+		if err != nil {
+			log.Printf("Database error: %v", err)
+			return
+		}
+		for result.Next() {
+			var id string
+			var name string
+			var authorizedAt int64
+			var lastUsed int64
+			if err := result.Scan(&id, &name, &authorizedAt, &lastUsed); err != nil {
+				log.Printf("Database error: %v", err)
+				return
+			}
+			fmt.Println(id, name, authorizedAt, lastUsed)
+		}
 	}
 }

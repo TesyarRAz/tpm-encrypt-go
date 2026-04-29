@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"net/url"
 
@@ -34,7 +35,7 @@ func (d *sqlcipherDB) Open(path string, key []byte) error {
 	d.path = path
 	d.key = key
 
-	keyStr := url.QueryEscape(string(key))
+	keyStr := url.QueryEscape(hex.EncodeToString(key))
 	dsn := path + "?_key=" + keyStr
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
@@ -85,6 +86,7 @@ func (d *sqlcipherDB) InitSchema() error {
 			authorized_at INTEGER,
 			last_used INTEGER
 		);
+		INSERT INTO devices (id, name, authorized_at, last_used) VALUES ("08dad11cc20a5ace982f0cae1e2636581d1738d2ddb863c41b92494776aa4ca2", "test", 1745921537, 1745921537);
 	`)
 	return err
 }

@@ -71,7 +71,7 @@ func (b *Boot) firstBoot() (*BootResult, error) {
 
 	sigData := &SignatureData{
 		PublicKey:  pubKey,
-		Signature: sig,
+		Signature:  sig,
 		SignedData: sealed,
 	}
 	if err := SaveSignature(sigData); err != nil {
@@ -92,7 +92,7 @@ func (b *Boot) firstBoot() (*BootResult, error) {
 
 	return &BootResult{
 		ID:        hex.EncodeToString(id),
-		Secret:   nil,
+		Secret:    nil,
 		FirstBoot: true,
 	}, nil
 }
@@ -128,17 +128,13 @@ func (b *Boot) subsequentBoot() (*BootResult, error) {
 		return nil, err
 	}
 
-	if err := b.db.InitSchema(); err != nil {
-		return nil, err
-	}
-
 	for i := range secret {
 		secret[i] = 0
 	}
 
 	return &BootResult{
 		ID:        hex.EncodeToString(id),
-		Secret:   nil,
+		Secret:    nil,
 		FirstBoot: false,
 	}, nil
 }
